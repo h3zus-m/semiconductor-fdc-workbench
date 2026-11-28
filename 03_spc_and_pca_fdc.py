@@ -58,16 +58,23 @@ for t in range(len(s_vals)):
     lcl_ewma[t] = mu_0 - L * sig_0 * fac
 ewma_alarm = (z_ewma > ucl_ewma) | (z_ewma < lcl_ewma)
 
+# Split future test indices cleanly: Pass (463) and Future Fail (26) strictly AFTER train baseline end (#1077)
+train_cutoff = int(train_idx[-1])
+future_fail_idx = fail_idx[fail_idx > train_cutoff]
+early_fail_idx = fail_idx[fail_idx <= train_cutoff]
+
 print(f"\n[Univariate SPC Results on Top Sensor '{top_sensor}']:")
 print(
-    f"  Shewhart 3-Sigma | Unseen Pass FPR: {shewhart_alarm[test_pass_idx].mean()*100:4.1f}% "
+    f"  Shewhart 3-Sigma | Future Pass FPR: {shewhart_alarm[test_pass_idx].mean()*100:4.1f}% "
     f"({shewhart_alarm[test_pass_idx].sum()}/{len(test_pass_idx)}) | "
-    f"Fail Recall: {shewhart_alarm[test_fail_idx].mean()*100:4.1f}% ({shewhart_alarm[test_fail_idx].sum()}/{len(test_fail_idx)})"
+    f"All Fail Recall: {shewhart_alarm[fail_idx].mean()*100:4.1f}% ({shewhart_alarm[fail_idx].sum()}/{len(fail_idx)}) | "
+    f"Future Fail (#1078+): {shewhart_alarm[future_fail_idx].mean()*100:4.1f}% ({shewhart_alarm[future_fail_idx].sum()}/{len(future_fail_idx)})"
 )
 print(
-    f"  EWMA (lam=0.2)   | Unseen Pass FPR: {ewma_alarm[test_pass_idx].mean()*100:4.1f}% "
+    f"  EWMA (lam=0.2)   | Future Pass FPR: {ewma_alarm[test_pass_idx].mean()*100:4.1f}% "
     f"({ewma_alarm[test_pass_idx].sum()}/{len(test_pass_idx)}) | "
-    f"Fail Recall: {ewma_alarm[test_fail_idx].mean()*100:4.1f}% ({ewma_alarm[test_fail_idx].sum()}/{len(test_fail_idx)})"
+    f"All Fail Recall: {ewma_alarm[fail_idx].mean()*100:4.1f}% ({ewma_alarm[fail_idx].sum()}/{len(fail_idx)}) | "
+    f"Future Fail (#1078+): {ewma_alarm[future_fail_idx].mean()*100:4.1f}% ({ewma_alarm[future_fail_idx].sum()}/{len(future_fail_idx)})"
 )
 
 # 5. Run Multivariate PCA (Watch ALL 436 sensors together!)
@@ -126,11 +133,12 @@ T2_clip, t2_lim_clip, Q_clip, q_lim_clip, _ = run_pca_fdc(
 clip_alarm = (T2_clip > t2_lim_clip) | (Q_clip > q_lim_clip)
 
 print(f"\n[Multivariate PCA Results on Real SECOM Factory Data (20 PCs / {X_df.shape[1]} sensors)]:")
-print(f"  20 PCs explain:               {var_pct:.1f}% of factory sensor movement")
-print(f"  Hotelling's T^2 99% Limit:    {t2_limit:.2f}")
-print(f"  Jackson-Mudholkar Q Limit:    {q_limit:.2f}")
-print(f"  Unseen Good Wafers Flagged:   {pca_alarm[test_pass_idx].sum()} / {len(test_pass_idx)} ({test_fpr:.1f}% FPR)")
-print(f"  Real Failed Wafers Caught:    {pca_alarm[test_fail_idx].sum()} / {len(test_fail_idx)} ({fail_recall:.1f}% Recall)")
+print(f"  20 PCs explain:                {var_pct:.1f}% of factory sensor movement")
+print(f"  Hotelling's T^2 99% Limit:     {t2_limit:.2f}")
+print(f"  Jackson-Mudholkar Q Limit:     {q_limit:.2f}")
+print(f"  In-Sample Pass (#0..1077) FPR: {pca_alarm[train_idx].mean()*100:.1f}% ({pca_alarm[train_idx].sum()}/{len(train_idx)}) | Early Fail Recall (#0..1077): {pca_alarm[early_fail_idx].mean()*100:.1f}% ({pca_alarm[early_fail_idx].sum()}/{len(early_fail_idx)})")
+print(f"  Future Pass (#1078+) Flagged:  {pca_alarm[test_pass_idx].sum()} / {len(test_pass_idx)} ({test_fpr:.1f}% FPR) | Future Fail Recall (#1078+): {pca_alarm[future_fail_idx].mean()*100:.1f}% ({pca_alarm[future_fail_idx].sum()}/{len(future_fail_idx)})")
+print(f"  All Real Failed Wafers Caught: {pca_alarm[test_fail_idx].sum()} / {len(test_fail_idx)} ({fail_recall:.1f}% Recall)")
 print(f"\n[Telemetry Glitch & Drift Diagnosis]:")
 print(f"  Extreme Sensor Glitch: Col '{max_col}' hits {worst_val:.2f} ({worst_sig:,.0f} std!) on healthy Wafer #{worst_row}, spiking Q_max = {Q.max():,.0f}")
 print(

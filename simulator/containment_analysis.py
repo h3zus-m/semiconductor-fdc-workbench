@@ -81,8 +81,8 @@ def run_containment_model(db_path=None, verbose=True):
     direct_reduction_pct = (hours_saved / direct_baseline_hours) * 100.0
     detection_reduction_pct = (baseline_detect_hours - fdc_detect_hours) / baseline_detect_hours * 100.0
 
-    # End-to-End Fab Containment Cycle includes fixed downstream WIP inspection & MRB hold queue (~140.7h across exposed lots)
-    downstream_wip_mrb_hours = 140.7
+    # End-to-End Fab Containment Cycle includes fixed downstream WIP inspection & MRB hold queue (140.0h SLA across exposed lots)
+    downstream_wip_mrb_hours = 140.0
     full_baseline_hours = direct_baseline_hours + downstream_wip_mrb_hours
     full_fdc_hours = direct_fdc_hours + downstream_wip_mrb_hours
     full_containment_reduction_pct = (hours_saved / full_baseline_hours) * 100.0

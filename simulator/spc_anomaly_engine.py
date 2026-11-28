@@ -284,9 +284,31 @@ class FabSPCEngine:
             "Q_limit": q_limit,
             "scores": scores,
             "pca": pca,
+            "scaler": scaler,
+            "X_scaled": X_scaled,
+            "X_reconstructed": X_reconstructed,
             "explained_var_pct": explained_var_pct,
             "all_eigenvalues": all_eig
         }
+
+    def isolate_fault_contributors(self, df, feature_cols, target_indices, fdc_results=None, baseline_n=250, top_k=2):
+        """
+        Attributes Multivariate FDC excursions back to the top contributing physical sensors
+        using squared Q-residual error (or baseline z-score shift when available).
+        """
+        if fdc_results is not None:
+            sq_err = (fdc_results["X_scaled"][target_indices] - fdc_results["X_reconstructed"][target_indices]) ** 2
+            mean_q_contrib = sq_err.mean(axis=0)
+        else:
+            mean_q_contrib = np.zeros(len(feature_cols))
+
+        X = df[feature_cols].values
+        mu_b = X[:baseline_n].mean(axis=0)
+        sd_b = np.where(X[:baseline_n].std(axis=0) > 1e-9, X[:baseline_n].std(axis=0), 1.0)
+        z_shift = np.abs((X[target_indices] - mu_b) / sd_b).mean(axis=0)
+
+        order = np.argsort(z_shift)[::-1][:top_k]
+        return [(feature_cols[i], round(float(z_shift[i]), 1), round(float(mean_q_contrib[i]), 1)) for i in order]
 
 
 def compute_classification_metrics(y_true, y_pred):
@@ -403,6 +425,29 @@ def run_spc_analysis():
     print(f"  Retained Variance (4 PCs / 9 sensors): {fdc_results['explained_var_pct']:.1f}%")
     print(f"  Hotelling's T^2 Limit (99% F-dist):    {fdc_results['T2_limit']:.2f}")
     print(f"  Exact Jackson-Mudholkar Q Limit (99%): {fdc_results['Q_limit']:.2f}")
+
+    # 4. Plant-Wide Multi-Tool FDC Excursion Audit (EXC-001 .. EXC-004 across Etch & PECVD)
+    print(f"\n[PLANT-WIDE MULTIVARIATE FDC EXCURSION AUDIT (All 4 Injected Hardware Faults)]:")
+    plant_targets = [
+        ("EXC-001", "ETCH-01", "CHB", "RF Match Arc"),
+        ("EXC-002", "PECVD-01", "CHA", "Throttle Servo Hunt"),
+        ("EXC-003", "ETCH-02", "CHB", "MFC Cl2 Drift"),
+        ("EXC-004", "PECVD-01", "CHB", "ESC He Seal Leak"),
+    ]
+    for exc_id, tool, ch, desc in plant_targets:
+        df_c = engine.load_wafer_aggregates(tool_id=tool, chamber_id=ch)
+        y_c = df_c['is_excursion'].values
+        exc_pos = np.where(y_c == 1)[0]
+        b_n = min(250, int(exc_pos[0]))
+        res_c = engine.fit_multivariate_pca_fdc(df_c, feature_cols, baseline_n=b_n, n_components=4, alpha=0.01)
+        pred_c = ((res_c['T2'] > res_c['T2_limit']) | (res_c['Q'] > res_c['Q_limit'])).astype(int)
+        mc = compute_classification_metrics(y_c, pred_c)
+        culprits = engine.isolate_fault_contributors(df_c, feature_cols, exc_pos, fdc_results=res_c, baseline_n=b_n, top_k=2)
+        culprit_str = ", ".join(f"{name} ({zs:.1f}s)" for name, zs, _ in culprits)
+        print(
+            f"  {exc_id} [{tool} {ch} | {desc:<19}] | Rec={mc['recall']*100:>5.1f}% ({mc['tp']}/{len(exc_pos)}) "
+            f"| FPR={mc['fpr']*100:>4.2f}% | Auto-Isolated: {culprit_str}"
+        )
 
     return df, gas_limits, violations, z, ucl_ewma, lcl_ewma, fdc_results
 

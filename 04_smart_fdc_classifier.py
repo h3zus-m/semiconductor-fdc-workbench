@@ -57,12 +57,33 @@ for _, (tr_idx, te_idx) in enumerate(skf.split(raw_sensors, y), 1):
     # Record which sensors the forest relied on most
     feature_votes[top30] += rf.feature_importances_ / 5.0
 
-# 3. Grade overall performance (ROC-AUC: 0.50 = random coin flip, 1.00 = perfect)
+# 3. Also evaluate Strict Chronological Future Holdout (Train on wafers #0..1077 -> Test blindly on #1078..1566)
+pass_idx_all = np.where(y == 0)[0]
+chrono_cutoff = int(pass_idx_all[999])
+tr_chrono = np.arange(0, chrono_cutoff + 1)
+te_chrono = np.arange(chrono_cutoff + 1, len(y))
+min_valid_ch = int(0.60 * len(tr_chrono))
+ch_sub = raw_sensors.iloc[tr_chrono].dropna(axis=1, thresh=min_valid_ch)
+ch_med = ch_sub.median()
+X_ch_tr = ch_sub.fillna(ch_med)
+X_ch_te = raw_sensors.iloc[te_chrono][ch_sub.columns].fillna(ch_med)
+ch_keep = X_ch_tr.std() > 0
+X_ch_tr, X_ch_te = X_ch_tr.loc[:, ch_keep], X_ch_te.loc[:, ch_keep]
+ch_tscores = ((X_ch_tr[y[tr_chrono] == 1].mean() - X_ch_tr[y[tr_chrono] == 0].mean()).abs() / (X_ch_tr[y[tr_chrono] == 0].std() + 1e-9)).sort_values(ascending=False)
+ch_top30 = ch_tscores.index[:30]
+ch_scaler = RobustScaler()
+ch_rf = RandomForestClassifier(n_estimators=300, max_depth=5, class_weight="balanced", random_state=42)
+ch_rf.fit(np.clip(ch_scaler.fit_transform(X_ch_tr[ch_top30]), -6.0, 6.0), y[tr_chrono])
+ch_probs = ch_rf.predict_proba(np.clip(ch_scaler.transform(X_ch_te[ch_top30]), -6.0, 6.0))[:, 1]
+chrono_auc = roc_auc_score(y[te_chrono], ch_probs)
+
+# 4. Grade overall performance (ROC-AUC: 0.50 = random coin flip, 1.00 = perfect)
 auc_score = roc_auc_score(y, oof_probs)
 print("=" * 65)
 print("SMART FDC CLASSIFIER RESULTS (Top-30 Robust Random Forest)")
 print("=" * 65)
-print(f"5-Fold Blind ROC-AUC Score: {auc_score:.3f} (vs 0.500 random coin flip)")
+print(f"5-Fold Blind ROC-AUC Score:          {auc_score:.3f} (vs 0.500 random coin flip)")
+print(f"Strict Future Holdout (#1078+) AUC:  {chrono_auc:.3f} (quantifies multi-month tool aging drift)")
 
 # Compare alarm thresholds (False Positive Rate vs Recall)
 for th in [0.40, 0.45, 0.50]:
@@ -77,13 +98,15 @@ print("\nTop 10 Most Important Factory Sensors:")
 for col_name, imp in top10.items():
     print(f"  Sensor Column '{col_name}': Importance = {imp:.4f}")
 
-# 4. Save clean 2-panel Chart into plots/
+# 5. Save clean 2-panel Chart into plots/
 plots_dir = os.path.join(BASE_DIR, "plots")
 os.makedirs(plots_dir, exist_ok=True)
 fpr_curve, tpr_curve, _ = roc_curve(y, oof_probs)
+fpr_ch, tpr_ch, _ = roc_curve(y[te_chrono], ch_probs)
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5.5))
 
-ax1.plot(fpr_curve, tpr_curve, color="#2980b9", linewidth=2.2, label=f"Smart FDC Random Forest (AUC = {auc_score:.3f})")
+ax1.plot(fpr_curve, tpr_curve, color="#2980b9", linewidth=2.2, label=f"5-Fold Blind CV (AUC = {auc_score:.3f})")
+ax1.plot(fpr_ch, tpr_ch, color="#e67e22", linewidth=1.8, linestyle="-.", label=f"Strict Future Holdout #1078+ (AUC = {chrono_auc:.3f})")
 ax1.plot([0, 1], [0, 1], color="gray", linestyle="--", label="Random Coin Flip (AUC = 0.500)")
 ax1.set_title("ROC Curve: Real SECOM Failure Detection", fontweight="bold")
 ax1.set_xlabel("False Alarm Rate (FPR)")
