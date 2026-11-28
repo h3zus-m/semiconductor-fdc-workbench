@@ -76,6 +76,9 @@ Data source: [UCI Machine Learning Repository SECOM Dataset](https://archive.ics
 3. **Leak-Free `Top-30 Robust Random Forest` (`ROC` Curve & Feature Importance):**
    ![Real SECOM Smart FDC Results](plots/secom_smart_fdc_results.png)
 
+4. **Side-by-Side Wafer Separation (`BEFORE`: Basic `PCA` at `27.0%` `FPR` vs. `AFTER`: Upgraded Random Forest at `5.4% - 8.5%` `FPR`):**
+   ![Real SECOM Before vs After Wafer Separation](plots/secom_smart_fdc_wafer_separation.png)
+
 ---
 
 ## Track 2: Physics-Coupled Fab Telemetry Simulator & SQLite FDC Engine (`simulator/`)
@@ -157,7 +160,8 @@ semiconductor-fdc-workbench/
 ├── plots/                                      # Generated Real SECOM benchmark figures
 │   ├── secom_spc_top_sensor.png
 │   ├── secom_pca_t2_vs_q.png
-│   └── secom_smart_fdc_results.png
+│   ├── secom_smart_fdc_results.png
+│   └── secom_smart_fdc_wafer_separation.png
 ├── simulator/                                  # Physics-coupled multi-chamber fab telemetry & SQLite FDC suite
 │   ├── generate_fab_telemetry.py               # Generates 180,000 coupled sensor records & 4 excursions into SQLite
 │   ├── spc_anomaly_engine.py                   # Parameterized SQLite queries, 8 Nelson rules, Xbar/R, EWMA, CUSUM, PCA

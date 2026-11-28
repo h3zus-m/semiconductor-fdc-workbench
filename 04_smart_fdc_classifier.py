@@ -2,8 +2,10 @@ import os
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
+from scipy import stats
+from sklearn.decomposition import PCA
 from sklearn.model_selection import StratifiedKFold
-from sklearn.preprocessing import RobustScaler
+from sklearn.preprocessing import RobustScaler, StandardScaler
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import roc_auc_score, roc_curve
 
@@ -17,7 +19,8 @@ y = (labels["Quality"].values == 1).astype(int)  # 0 = Pass, 1 = Fail
 
 # 2. Fair 5-Fold Stratified Cross-Validation (5 test rounds, balanced Pass/Fail in each)
 skf = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
-oof_probs = np.zeros(len(y))  # Stores blind Out-Of-Fold ("OOF") failure probabilities
+oof_probs = np.zeros(len(y))          # Blind Out-Of-Fold ("OOF") failure probabilities
+oof_robust_rms = np.zeros(len(y))     # Blind Top-30 Robust sensor shift magnitude per wafer
 feature_votes = pd.Series(0.0, index=raw_sensors.columns)
 
 for _, (tr_idx, te_idx) in enumerate(skf.split(raw_sensors, y), 1):
@@ -44,6 +47,7 @@ for _, (tr_idx, te_idx) in enumerate(skf.split(raw_sensors, y), 1):
     scaler = RobustScaler()
     X_tr_scaled = np.clip(scaler.fit_transform(X_tr[top30]), -6.0, 6.0)
     X_te_scaled = np.clip(scaler.transform(X_te[top30]), -6.0, 6.0)
+    oof_robust_rms[te_idx] = np.sqrt(np.mean(X_te_scaled ** 2, axis=1))
 
     # Train committee of 300 Decision Trees ("Random Forest")
     rf = RandomForestClassifier(
@@ -122,3 +126,71 @@ plt.tight_layout()
 plt.savefig(os.path.join(plots_dir, "secom_smart_fdc_results.png"), dpi=200)
 plt.close()
 print("\nSaved plots/secom_smart_fdc_results.png!")
+
+# 6. Companion BEFORE vs. AFTER Wafer-Dot Chart (parallels Chart 2's Pass/Fail dot story!)
+# Recompute the BEFORE naive 436-sensor PCA baseline strictly matching Script 03 for clean side-by-side comparison
+clean_x_df = pd.read_csv(os.path.join(BASE_DIR, "data", "secom", "clean_sensors.csv"))
+pass_idx_b = np.where(y == 0)[0]
+fail_idx_b = np.where(y == 1)[0]
+train_idx_b = pass_idx_b[:1000]
+test_pass_b = pass_idx_b[1000:]
+clean_x_df = clean_x_df.loc[:, clean_x_df.iloc[train_idx_b].std() > 1e-9]
+sc_pca = StandardScaler()
+X_tr_p = sc_pca.fit_transform(clean_x_df.iloc[train_idx_b].values)
+X_al_p = sc_pca.transform(clean_x_df.values)
+p_comp, n_tr_p = 20, len(train_idx_b)
+pca_full_b = PCA().fit(X_tr_p)
+pca_b = PCA(n_components=p_comp).fit(X_tr_p)
+sc_b = pca_b.transform(X_al_p)
+T2_b = np.sum((sc_b ** 2) / pca_b.explained_variance_, axis=1)
+t2_lim_b = (p_comp * (n_tr_p - 1) * (n_tr_p + 1) / (n_tr_p * (n_tr_p - p_comp))) * stats.f.ppf(0.99, p_comp, n_tr_p - p_comp)
+Q_b = np.sum((X_al_p - pca_b.inverse_transform(sc_b)) ** 2, axis=1)
+res_b = pca_full_b.explained_variance_[p_comp:]
+th1_b, th2_b, th3_b = np.sum(res_b), np.sum(res_b ** 2), np.sum(res_b ** 3)
+h0_b = 1.0 - (2.0 * th1_b * th3_b) / (3.0 * (th2_b ** 2))
+q_lim_b = th1_b * ((stats.norm.ppf(0.99) * np.sqrt(2.0 * th2_b * (h0_b ** 2)) / th1_b) + 1.0 + (th2_b * h0_b * (h0_b - 1.0)) / (th1_b ** 2)) ** (1.0 / h0_b)
+
+fig, (ax_before, ax_after) = plt.subplots(1, 2, figsize=(15, 6.2))
+
+# Left Panel: BEFORE (Naive PCA zoomed core)
+ax_before.scatter(T2_b[test_pass_b], Q_b[test_pass_b], c="#2ca02c", alpha=0.45, s=24, zorder=2, label="Good Wafers (Pass)")
+ax_before.scatter(T2_b[fail_idx_b], Q_b[fail_idx_b], c="#d62728", alpha=0.90, edgecolors="black", s=40, zorder=5, label="Broken Wafers (Fail)")
+ax_before.axvline(t2_lim_b, color="darkblue", linestyle="--", linewidth=1.6, label=f"T^2 99% Fence ({t2_lim_b:.1f})")
+ax_before.axhline(q_lim_b, color="darkorange", linestyle="--", linewidth=1.6, label=f"JM Q 99% Fence ({q_lim_b:.1f})")
+ax_before.set_xscale("log")
+ax_before.set_yscale("log")
+ax_before.set_xlim(2, 1000)
+ax_before.set_ylim(100, 10000)
+ax_before.set_title("BEFORE: Basic 436-Sensor PCA\n27.0% Green False Alarms (125/463) | 29.8% Red Caught", fontweight="bold", color="#b03a2e")
+ax_before.set_xlabel("Hotelling's T^2 (Log Scale)")
+ax_before.set_ylabel("Q-Residuals / SPE (Log Scale)")
+ax_before.legend(loc="upper left", fontsize=8, frameon=True)
+
+# Right Panel: AFTER (Upgraded Top-30 Robust Random Forest)
+pass_mask = y == 0
+fail_mask = y == 1
+ax_after.axhspan(0.0, 0.45, color="#e9f7ef", alpha=0.55, zorder=0, label="Safe Zone (< 0.45 Cutoff: 91.5% Pass Safely Inside)")
+ax_after.axhspan(0.45, 0.96, color="#fdecea", alpha=0.45, zorder=0, label="Alarm Zone (>= 0.45 Cutoff: 8.5% FPR | 27.9% Recall)")
+
+ax_after.scatter(oof_robust_rms[pass_mask], oof_probs[pass_mask], c="#2ca02c", alpha=0.28, s=20, zorder=2, label="Good Wafers (Blind CV Pass: 1,463)")
+ax_after.scatter(oof_robust_rms[fail_mask], oof_probs[fail_mask], c="#d62728", alpha=0.90, edgecolors="black", s=44, zorder=5, label="Broken Wafers (Blind CV Fail: 104)")
+
+ax_after.axhline(0.45, color="#8e44ad", linestyle="--", linewidth=1.8, zorder=4, label="Balanced Alarm Fence (0.45 -> 8.5% FPR, 27.9% Recall)")
+ax_after.axhline(0.40, color="#27ae60", linestyle=":", linewidth=1.6, zorder=4, label="Sensitive Alarm Fence (0.40 -> 13.1% FPR, 42.3% Recall)")
+ax_after.axhline(0.50, color="#16a085", linestyle="-.", linewidth=1.4, zorder=4, label="Quiet Alarm Fence (0.50 -> 5.4% FPR, 20.2% Recall)")
+
+ax_after.set_ylim(-0.02, 0.95)
+x_max_after = min(4.3, float(oof_robust_rms.max()) + 0.15)
+ax_after.set_xlim(0.38, x_max_after)
+ax_after.text(x_max_after - 0.12, 0.04, "SAFE ZONE (No Alarm)", ha="right", va="bottom", fontsize=8.5, fontweight="bold", color="#1e8449")
+ax_after.text(x_max_after - 0.12, 0.525, "ALARM ZONE (Flag Wafer)", ha="right", va="bottom", fontsize=8.5, fontweight="bold", color="#b03a2e")
+ax_after.set_title("AFTER: Upgraded Top-30 Robust Random Forest\nDrops False Alarms to 5.4% - 8.5% | Zero 10^9 Wire Glitches", fontweight="bold", color="#1e8449")
+ax_after.set_xlabel("Top-30 Robust Sensor Shift Magnitude (Clipped IQR RMS)")
+ax_after.set_ylabel("Smart FDC Blind Failure Risk Score (0.0 to 1.0)")
+ax_after.legend(loc="upper right", fontsize=7.5, frameon=True, ncol=1)
+
+fig.suptitle("Real SECOM Wafers: BEFORE (Basic PCA) vs. AFTER (Upgraded Smart FDC Classifier)", fontsize=13, fontweight="bold", y=1.02)
+plt.tight_layout()
+plt.savefig(os.path.join(plots_dir, "secom_smart_fdc_wafer_separation.png"), dpi=200, bbox_inches="tight")
+plt.close()
+print("Saved plots/secom_smart_fdc_wafer_separation.png!")
