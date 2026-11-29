@@ -151,6 +151,23 @@ class TestFDCWorkbench(unittest.TestCase):
         self.assertAlmostEqual(m["direct_fdc_hours"], 11.2, places=5)
         self.assertAlmostEqual(m["baseline_scrap_exposure"] - m["fdc_scrap_incurred"], m["net_scrap_savings"], places=2)
 
+    def test_expected_visualizations_exist(self):
+        """Verify all 9 documented SECOM and simulator visualization artifacts exist and are non-empty."""
+        expected_plots = [
+            os.path.join(REPO_ROOT, "plots", "secom_spc_top_sensor.png"),
+            os.path.join(REPO_ROOT, "plots", "secom_pca_t2_vs_q.png"),
+            os.path.join(REPO_ROOT, "plots", "secom_smart_fdc_results.png"),
+            os.path.join(REPO_ROOT, "plots", "secom_smart_fdc_wafer_separation.png"),
+            os.path.join(SIM_DIR, "plots", "spc_control_charts.png"),
+            os.path.join(SIM_DIR, "plots", "multivariate_anomaly_detection.png"),
+            os.path.join(SIM_DIR, "plots", "containment_scrap_reduction.png"),
+            os.path.join(SIM_DIR, "plots", "plant_wide_fault_isolation.png"),
+            os.path.join(SIM_DIR, "plots", "ewma_microdrift_comparison.png"),
+        ]
+        for path in expected_plots:
+            self.assertTrue(os.path.isfile(path), f"Missing chart file: {path}")
+            self.assertGreater(os.path.getsize(path), 10000, f"Empty/corrupt chart file: {path}")
+
     def test_secom_integrity_and_repo_hygiene(self):
         """Verify SECOM clean CSV integrity, monotonic timestamps, and zero confidential/em-dash leaks."""
         clean_x = pd.read_csv(os.path.join(REPO_ROOT, "data", "secom", "clean_sensors.csv"))

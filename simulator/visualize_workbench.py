@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import os
 
-from spc_anomaly_engine import FabSPCEngine
+from spc_anomaly_engine import FabSPCEngine, compute_classification_metrics
 from containment_analysis import run_containment_model
 
 SIM_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -173,6 +173,70 @@ def generate_visualizations(output_dir=None, metrics=None):
     plt.savefig(fig3_path, dpi=200)
     plt.close()
     print(f"Generated: {fig3_path}")
+
+    # -----------------------------------------------------------------------------
+    # FIGURE 4: Plant-Wide Multi-Tool FDC Root-Cause Attribution (EXC-001 .. EXC-004)
+    # -----------------------------------------------------------------------------
+    fig, axes = plt.subplots(2, 2, figsize=(15, 9.5))
+    plant_specs = [
+        ("EXC-001", "ETCH-01", "CHB", "RF Match Capacitor Arc"),
+        ("EXC-002", "PECVD-01", "CHA", "Pendulum Throttle Servo Hunting"),
+        ("EXC-003", "ETCH-02", "CHB", "Cl2 MFC Calibration Drift"),
+        ("EXC-004", "PECVD-01", "CHB", "ESC Backside He Seal Leak"),
+    ]
+    sensor_labels = {
+        "rf_fwd_mean": "RF Forward Power",
+        "rf_ref_max": "RF Reflected Power",
+        "press_mean": "Chamber Pressure",
+        "press_range": "Pressure Swing",
+        "throttle_mean": "Throttle Angle",
+        "gas_mean": "Cl2 Gas Flow",
+        "esc_temp_mean": "Chuck Temp (ESC)",
+        "bias_v_mean": "DC Self-Bias V",
+        "he_flow_mean": "Backside He Flow",
+    }
+
+    for ax, (exc_id, tool, ch, desc) in zip(axes.flat, plant_specs):
+        df_c = engine.load_wafer_aggregates(tool_id=tool, chamber_id=ch)
+        exc_pos = np.where(df_c['is_excursion'].values == 1)[0]
+        b_n = min(250, int(exc_pos[0]))
+        res_c = engine.fit_multivariate_pca_fdc(df_c, feature_cols, baseline_n=b_n, n_components=4, alpha=0.01)
+        pred_c = ((res_c['T2'] > res_c['T2_limit']) | (res_c['Q'] > res_c['Q_limit'])).astype(int)
+        mc = compute_classification_metrics(df_c['is_excursion'].values, pred_c)
+
+        culprits = engine.isolate_fault_contributors(
+            df_c, feature_cols, exc_pos, fdc_results=res_c, baseline_n=b_n, top_k=len(feature_cols)
+        )
+        names = [sensor_labels.get(c[0], c[0]) for c in culprits][::-1]
+        z_vals = [c[1] for c in culprits][::-1]
+        colors = ["#95a5a6"] * (len(names) - 2) + ["#e67e22", "#c0392b"]
+
+        bars_c = ax.barh(names, z_vals, color=colors, edgecolor="black", linewidth=0.6)
+        ax.axvline(3.0, color="#2980b9", linestyle="--", linewidth=1.2, label="3-Sigma Normal Bound")
+        ax.set_title(
+            f"{exc_id} [{tool} {ch}]: {desc}\n"
+            f"PCA Recall: {mc['recall']*100:.1f}% ({mc['tp']}/{len(exc_pos)}) | FPR: {mc['fpr']*100:.2f}%",
+            fontsize=10.5, fontweight="bold"
+        )
+        ax.set_xlabel("Mean Baseline Shift During Excursion (Standard Deviations)", fontweight="bold", fontsize=9)
+        max_z = max(z_vals)
+        ax.set_xlim(0, max_z * 1.24)
+        for bar, zv in zip(bars_c[-2:], z_vals[-2:]):
+            ax.text(
+                zv + max_z * 0.02, bar.get_y() + bar.get_height() / 2,
+                f"{zv:.1f}\u03c3", va="center", ha="left", fontsize=8.5, fontweight="bold", color="#902318"
+            )
+        ax.legend(loc="lower right", fontsize=8, frameon=True)
+
+    fig.suptitle(
+        "Plant-Wide FDC Audit: Auto-Isolating All 4 Injected Hardware Failures Across Etch & PECVD Tools",
+        fontsize=13, fontweight="bold", y=1.01
+    )
+    plt.tight_layout()
+    fig4_path = os.path.join(output_dir, "plant_wide_fault_isolation.png")
+    plt.savefig(fig4_path, dpi=200, bbox_inches="tight")
+    plt.close()
+    print(f"Generated: {fig4_path}")
 
 
 if __name__ == "__main__":

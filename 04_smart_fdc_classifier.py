@@ -109,13 +109,31 @@ fpr_curve, tpr_curve, _ = roc_curve(y, oof_probs)
 fpr_ch, tpr_ch, _ = roc_curve(y[te_chrono], ch_probs)
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5.5))
 
-ax1.plot(fpr_curve, tpr_curve, color="#2980b9", linewidth=2.2, label=f"5-Fold Blind CV (AUC = {auc_score:.3f})")
-ax1.plot(fpr_ch, tpr_ch, color="#e67e22", linewidth=1.8, linestyle="-.", label=f"Strict Future Holdout #1078+ (AUC = {chrono_auc:.3f})")
+ax1.plot(fpr_curve, tpr_curve, color="#2980b9", linewidth=2.2, label=f"AFTER: 5-Fold Blind CV (AUC = {auc_score:.3f})")
+ax1.plot(fpr_ch, tpr_ch, color="#e67e22", linewidth=1.8, linestyle="-.", label=f"AFTER: Strict Future Holdout #1078+ (AUC = {chrono_auc:.3f})")
 ax1.plot([0, 1], [0, 1], color="gray", linestyle="--", label="Random Coin Flip (AUC = 0.500)")
+
+# Overlay exact tunable cutoff dots + BEFORE Naive PCA point for direct visual comparison
+knob_styles = [
+    (0.50, "#16a085", "0.50 (5.4% FPR)", (0.18, 0.08)),
+    (0.45, "#8e44ad", "0.45 (8.5% FPR)", (0.01, 0.58)),
+    (0.40, "#27ae60", "0.40 (13.1% FPR)", (0.01, 0.72)),
+]
+for th, col, lbl, xy_lbl in knob_styles:
+    p_th = (oof_probs >= th).astype(int)
+    px, py = float(p_th[y == 0].mean()), float(p_th[y == 1].mean())
+    ax1.scatter([px], [py], color=col, s=75, zorder=6, edgecolors="black", linewidth=1.0)
+    ax1.annotate(
+        lbl, xy=(px, py), xytext=xy_lbl,
+        arrowprops=dict(arrowstyle="->", color=col, lw=1.2),
+        fontsize=7.8, fontweight="bold", color=col,
+    )
+
+ax1.scatter([0.270], [0.298], marker="X", color="#c0392b", s=110, zorder=7, edgecolors="black", label="BEFORE: Naive 436-Sensor PCA (27.0% FPR)")
 ax1.set_title("ROC Curve: Real SECOM Failure Detection", fontweight="bold")
 ax1.set_xlabel("False Alarm Rate (FPR)")
 ax1.set_ylabel("Real Failures Caught (Recall / TPR)")
-ax1.legend(loc="lower right")
+ax1.legend(loc="lower right", fontsize=8)
 
 ax2.barh(top10.index[::-1], top10.values[::-1], color="#27ae60", edgecolor="black")
 ax2.set_title("Top 10 Most Predictive SECOM Sensors", fontweight="bold")

@@ -30,6 +30,10 @@ Every equation in this repository maps to simple, physical factory intuition:
   * Instead of watching hundreds of dials individually, **Principal Component Analysis (`PCA`)** discovers the main coordinated operating patterns (for example, `RF` forward power rising together with `DC` self-bias voltage).
   * **Hotelling's `T^2` (In-Model Distance):** Checks whether a wafer is operating unusually *far* along known normal patterns (like pushing a car smoothly to `130 mph`). Calibrated using the exact `99%` `F`-distribution limit.
   * **Jackson-Mudholkar `Q-Residuals` / Squared Prediction Error (`SPE`):** Checks whether a wafer *broke the physical relationship* between sensors (like pressing the gas pedal while speed drops). Any unmodeled mismatch between real sensors and the `PCA` reconstruction drives up `Q`, evaluated against the exact **Jackson-Mudholkar (1979)** `99%` threshold.
+* **How to Read All Charts at a Glance:**
+  * **Process Objective vs. Quality Labels:** Our system catches **abnormal chamber behavior during wafer processing** so engineers lock broken tools early (preventing `$441,600.00` scrap), using end-of-line **Pass (`Green`) / Fail (`Red`)** labels strictly as a blind grading answer key.
+  * **Safe Box (`T^2` Blue Vertical Line & `Q` Orange Horizontal Line):** Inside the bottom-left corner = normal machine behavior; anywhere right of the Blue line or above the Orange line triggers an alarm.
+  * **`ROC` Curve (`Sensitivity Knob`):** Moving **LEFT** reduces false alarms (`FPR`); moving **UP** catches more broken wafers (`Recall / TPR`). The dashed gray diagonal (`0.500`) equals blind coin flipping.
 
 ---
 
@@ -60,10 +64,11 @@ Data source: [UCI Machine Learning Repository SECOM Dataset](https://archive.ics
   * Using fold-isolated missingness filtering, median fill, zero-variance pruning, Top-`30` `t-score` screening, **Interquartile Range (`IQR`) `RobustScaler`** clipped to `±6`, and a balanced `300`-tree `Random Forest` (`5`-fold `StratifiedKFold`):
     * **5-Fold Blind `ROC-AUC`:** **`0.734`** (vs `0.500` random baseline).
     * **Strict Chronological Future Holdout (`#1078+`) `ROC-AUC`:** **`0.645`** (explicitly quantifying concept drift between Jul-Sep training and Oct production, motivating periodic model retraining in fab deployments).
-    * **Threshold `>= 0.40`:** `13.1%` False Positive Rate (`FPR`), `42.3%` Recall.
-    * **Threshold `>= 0.45`:** `8.5%` `FPR`, `27.9%` Recall.
-    * **Threshold `>= 0.50`:** `5.4%` `FPR`, `20.2%` Recall.
+    * **Threshold `>= 0.40`:** `13.1%` False Positive Rate (`FPR`), `42.3%` Recall (`Alarm Zone: 44 Red + 192 Green | Safe Zone: 1,271 Green + 60 Red`).
+    * **Threshold `>= 0.45`:** `8.5%` `FPR`, `27.9%` Recall (`Alarm Zone: 29 Red + 124 Green | Safe Zone: 1,339 Green + 75 Red`).
+    * **Threshold `>= 0.50`:** `5.4%` `FPR`, `20.2%` Recall (`Alarm Zone: 21 Red + 79 Green | Safe Zone: 1,384 Green + 83 Red`).
     * **Top Predictive Sensors:** `Col '59'` (`0.1276`), `Col '103'` (`0.0765`), `Col '33'` (`0.0487`), `Col '510'` (`0.0439`), `Col '21'` (`0.0435`).
+    * **Why Do `60 - 83` Red Failures Still Sit Inside the Safe Zone?** Three physical factory realities: (1) **`14:1` Class Imbalance** (`1,463` Pass vs `104` Fail = `93.4%` vs `6.6%`), (2) **Unobserved Downstream Steps** (defects occurring after logged upstream tools show normal upstream dials), and (3) **Subtle Signal Overlap** (`0.64-sigma` max shift). With zero test leakage or synthetic oversampling, `0.734 ROC-AUC` aligns directly with published `SECOM` baselines (`22.5% - 28.4% FPR` for `57% - 60%` Recall in `secom.names`) while cutting false alarms **3x to 5x** vs naive `PCA`.
 
 #### Visual Proof: Real `SECOM` Factory Pipeline
 
@@ -137,10 +142,13 @@ Using the same 9-sensor `PCA` (`4` Principal Components, `99%` limits) across al
 2. **3-Panel `SPC` Monitoring on `ETCH-02 / CHB` (`Individuals + Nelson 8-Rules`, `Subgroup R-Chart`, `EWMA`):**
    ![Simulator SPC Control Charts](simulator/plots/spc_control_charts.png)
 
-3. **Multivariate `PCA` Fault Isolation (`Hotelling's T^2` vs. `Jackson-Mudholkar Q`):**
+3. **Multivariate `PCA` Fault Isolation (`Hotelling's T^2` vs. `Jackson-Mudholkar Q` on `EXC-003`):**
    ![Simulator Multivariate PCA](simulator/plots/multivariate_anomaly_detection.png)
 
-4. **Containment Lifecycle & `$441,600` Scrap Mitigation:**
+4. **Plant-Wide Multi-Tool `FDC` Audit & Hardware Root-Cause Attribution (`EXC-001` .. `EXC-004`):**
+   ![Simulator Plant-Wide Fault Isolation](simulator/plots/plant_wide_fault_isolation.png)
+
+5. **Containment Lifecycle & `$441,600` Scrap Mitigation:**
    ![Simulator Containment and Scrap Reduction](simulator/plots/containment_scrap_reduction.png)
 
 ---
@@ -166,11 +174,16 @@ semiconductor-fdc-workbench/
 │   ├── generate_fab_telemetry.py               # Generates 180,000 coupled sensor records & 4 excursions into SQLite
 │   ├── spc_anomaly_engine.py                   # Parameterized SQLite queries, 8 Nelson rules, Xbar/R, EWMA, CUSUM, PCA
 │   ├── containment_analysis.py                 # Database-driven OCAP wafer protection & $460K scrap mitigation model
-│   ├── visualize_workbench.py                  # Exports simulator SPC, PCA, and containment charts
-│   ├── run_project_1.py                        # End-to-end simulator runner (completes in ~9 seconds)
+│   ├── visualize_workbench.py                  # Exports simulator SPC, PCA, plant-wide attribution & containment charts
+│   ├── run_project_1.py                        # End-to-end simulator runner (completes in ~10 seconds)
 │   ├── ewma_vs_shewhart_microdrift_demo.py     # Standalone 1-sigma micro-drift visual benchmark
 │   ├── fab_telemetry.db                        # Pre-built 30.62 MB indexed SQLite fab telemetry database
 │   └── plots/                                  # Generated simulator figures
+│       ├── ewma_microdrift_comparison.png
+│       ├── spc_control_charts.png
+│       ├── multivariate_anomaly_detection.png
+│       ├── plant_wide_fault_isolation.png
+│       └── containment_scrap_reduction.png
 └── tests/
     └── test_fdc_workbench.py                   # Unit & integration suite (Nelson rules, PM reset, PCA, DB & SECOM)
 ```
