@@ -102,7 +102,33 @@ print("\nTop 10 Most Important Factory Sensors:")
 for col_name, imp in top10.items():
     print(f"  Sensor Column '{col_name}': Importance = {imp:.4f}")
 
-# 5. Save clean 2-panel Chart into plots/
+# 5. Compute deterministic BEFORE Naive PCA baseline cleanly (exact SVD, zero randomness)
+clean_x_df = pd.read_csv(os.path.join(BASE_DIR, "data", "secom", "clean_sensors.csv"))
+pass_idx_b = np.where(y == 0)[0]
+fail_idx_b = np.where(y == 1)[0]
+train_idx_b = pass_idx_b[:1000]
+test_pass_b = pass_idx_b[1000:]
+clean_x_df = clean_x_df.loc[:, clean_x_df.iloc[train_idx_b].std() > 1e-9]
+sc_pca = StandardScaler()
+X_tr_p = sc_pca.fit_transform(clean_x_df.iloc[train_idx_b].values)
+X_al_p = sc_pca.transform(clean_x_df.values)
+p_comp, n_tr_p = 20, len(train_idx_b)
+pca_full_b = PCA(svd_solver="full").fit(X_tr_p)
+pca_b = PCA(n_components=p_comp, svd_solver="full").fit(X_tr_p)
+sc_b = pca_b.transform(X_al_p)
+T2_b = np.sum((sc_b ** 2) / pca_b.explained_variance_, axis=1)
+t2_lim_b = (p_comp * (n_tr_p - 1) * (n_tr_p + 1) / (n_tr_p * (n_tr_p - p_comp))) * stats.f.ppf(0.99, p_comp, n_tr_p - p_comp)
+Q_b = np.sum((X_al_p - pca_b.inverse_transform(sc_b)) ** 2, axis=1)
+res_b = pca_full_b.explained_variance_[p_comp:]
+th1_b, th2_b, th3_b = np.sum(res_b), np.sum(res_b ** 2), np.sum(res_b ** 3)
+h0_b = 1.0 - (2.0 * th1_b * th3_b) / (3.0 * (th2_b ** 2))
+q_lim_b = th1_b * ((stats.norm.ppf(0.99) * np.sqrt(2.0 * th2_b * (h0_b ** 2)) / th1_b) + 1.0 + (th2_b * h0_b * (h0_b - 1.0)) / (th1_b ** 2)) ** (1.0 / h0_b)
+pca_alarm_b = (T2_b > t2_lim_b) | (Q_b > q_lim_b)
+before_fpr = float(pca_alarm_b[test_pass_b].mean())
+before_rec = float(pca_alarm_b[fail_idx_b].mean())
+before_fp_cnt = int(pca_alarm_b[test_pass_b].sum())
+
+# 6. Save clean 2-panel Chart into plots/
 plots_dir = os.path.join(BASE_DIR, "plots")
 os.makedirs(plots_dir, exist_ok=True)
 fpr_curve, tpr_curve, _ = roc_curve(y, oof_probs)
@@ -129,7 +155,7 @@ for th, col, lbl, xy_lbl in knob_styles:
         fontsize=7.8, fontweight="bold", color=col,
     )
 
-ax1.scatter([0.270], [0.298], marker="X", color="#c0392b", s=110, zorder=7, edgecolors="black", label="BEFORE: Naive 436-Sensor PCA (27.0% FPR)")
+ax1.scatter([before_fpr], [before_rec], marker="X", color="#c0392b", s=110, zorder=7, edgecolors="black", label=f"BEFORE: Naive 436-Sensor PCA ({before_fpr*100:.1f}% FPR)")
 ax1.set_title("ROC Curve: Real SECOM Failure Detection", fontweight="bold")
 ax1.set_xlabel("False Alarm Rate (FPR)")
 ax1.set_ylabel("Real Failures Caught (Recall / TPR)")
@@ -145,29 +171,7 @@ plt.savefig(os.path.join(plots_dir, "secom_smart_fdc_results.png"), dpi=200)
 plt.close()
 print("\nSaved plots/secom_smart_fdc_results.png!")
 
-# 6. Companion BEFORE vs. AFTER Wafer-Dot Chart (parallels Chart 2's Pass/Fail dot story!)
-# Recompute the BEFORE naive 436-sensor PCA baseline strictly matching Script 03 for clean side-by-side comparison
-clean_x_df = pd.read_csv(os.path.join(BASE_DIR, "data", "secom", "clean_sensors.csv"))
-pass_idx_b = np.where(y == 0)[0]
-fail_idx_b = np.where(y == 1)[0]
-train_idx_b = pass_idx_b[:1000]
-test_pass_b = pass_idx_b[1000:]
-clean_x_df = clean_x_df.loc[:, clean_x_df.iloc[train_idx_b].std() > 1e-9]
-sc_pca = StandardScaler()
-X_tr_p = sc_pca.fit_transform(clean_x_df.iloc[train_idx_b].values)
-X_al_p = sc_pca.transform(clean_x_df.values)
-p_comp, n_tr_p = 20, len(train_idx_b)
-pca_full_b = PCA().fit(X_tr_p)
-pca_b = PCA(n_components=p_comp).fit(X_tr_p)
-sc_b = pca_b.transform(X_al_p)
-T2_b = np.sum((sc_b ** 2) / pca_b.explained_variance_, axis=1)
-t2_lim_b = (p_comp * (n_tr_p - 1) * (n_tr_p + 1) / (n_tr_p * (n_tr_p - p_comp))) * stats.f.ppf(0.99, p_comp, n_tr_p - p_comp)
-Q_b = np.sum((X_al_p - pca_b.inverse_transform(sc_b)) ** 2, axis=1)
-res_b = pca_full_b.explained_variance_[p_comp:]
-th1_b, th2_b, th3_b = np.sum(res_b), np.sum(res_b ** 2), np.sum(res_b ** 3)
-h0_b = 1.0 - (2.0 * th1_b * th3_b) / (3.0 * (th2_b ** 2))
-q_lim_b = th1_b * ((stats.norm.ppf(0.99) * np.sqrt(2.0 * th2_b * (h0_b ** 2)) / th1_b) + 1.0 + (th2_b * h0_b * (h0_b - 1.0)) / (th1_b ** 2)) ** (1.0 / h0_b)
-
+# 7. Companion BEFORE vs. AFTER Wafer-Dot Chart (parallels Chart 2's Pass/Fail dot story!)
 fig, (ax_before, ax_after) = plt.subplots(1, 2, figsize=(15, 6.2))
 
 # Left Panel: BEFORE (Naive PCA zoomed core)
@@ -179,7 +183,10 @@ ax_before.set_xscale("log")
 ax_before.set_yscale("log")
 ax_before.set_xlim(2, 1000)
 ax_before.set_ylim(100, 10000)
-ax_before.set_title("BEFORE: Basic 436-Sensor PCA\n27.0% Green False Alarms (125/463) | 29.8% Red Caught", fontweight="bold", color="#b03a2e")
+ax_before.set_title(
+    f"BEFORE: Basic 436-Sensor PCA\n{before_fpr*100:.1f}% Green False Alarms ({before_fp_cnt}/{len(test_pass_b)}) | {before_rec*100:.1f}% Red Caught",
+    fontweight="bold", color="#b03a2e"
+)
 ax_before.set_xlabel("Hotelling's T^2 (Log Scale)")
 ax_before.set_ylabel("Q-Residuals / SPE (Log Scale)")
 ax_before.legend(loc="upper left", fontsize=8, frameon=True)

@@ -95,11 +95,11 @@ worst_sig = float(z_abs_all.loc[worst_row, max_col])
 def run_pca_fdc(X_tr_s, X_ev_s, n_components=20, alpha=0.01):
     """Fit PCA on standardized healthy baseline and compute T^2 & Jackson-Mudholkar Q."""
     n = X_tr_s.shape[0]
-    pca_full = PCA()
+    pca_full = PCA(svd_solver="full")
     pca_full.fit(X_tr_s)
     all_eig = pca_full.explained_variance_
 
-    pca = PCA(n_components=n_components)
+    pca = PCA(n_components=n_components, svd_solver="full")
     pca.fit(X_tr_s)
     scores = pca.transform(X_ev_s)
     model_eig = pca.explained_variance_

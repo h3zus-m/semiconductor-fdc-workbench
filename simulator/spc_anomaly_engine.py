@@ -242,12 +242,12 @@ class FabSPCEngine:
         X_scaled = scaler.transform(X)
 
         # Fit full PCA first to extract ALL eigenvalues (model + residual) for exact Jackson-Mudholkar
-        pca_full = PCA(n_components=len(feature_cols))
+        pca_full = PCA(n_components=len(feature_cols), svd_solver="full")
         pca_full.fit(X_train_scaled)
         all_eig = pca_full.explained_variance_
 
         # Retained subspace PCA
-        pca = PCA(n_components=n_components)
+        pca = PCA(n_components=n_components, svd_solver="full")
         pca.fit(X_train_scaled)
 
         scores = pca.transform(X_scaled)
